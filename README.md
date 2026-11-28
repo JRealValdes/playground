@@ -27,3 +27,13 @@ uv run keep-awake -i 20 -d 0
 # Sistema despierto pero permitiendo apagar la pantalla
 uv run keep-awake --allow-display-off
 ```
+
+## Tapa en marcha
+
+Icono junto al reloj. Cerrar la tapa sigue suspendiendo el equipo hasta que eliges una duración. Durante ese rato la pantalla se apaga al cerrar la tapa y el equipo sigue en marcha. Al abrir la tapa, al cumplirse el tiempo o al cancelar, vuelve el comportamiento anterior. Si el tiempo se cumple con la tapa todavía cerrada, el equipo se suspende.
+
+Arranca con Windows. También se puede abrir a mano:
+
+```bash
+uv run lid-awake
+```
