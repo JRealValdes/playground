@@ -10,6 +10,8 @@ from lid_awake.logic import PowerSnapshot
 
 LID_GUID = "5ca83367-6e45-459f-a27b-476b1d01c936"
 STANDBY_GUID = "29f6c1db-86da-48c5-9fdb-f2b67b1f44da"
+PROC_MAX_GUID = "bc5038f7-23e0-4960-96da-33abaf5935ec"
+CPU_CAP_PERCENT = 80
 CREATE_NO_WINDOW = 0x08000000
 
 _AC_MARKERS = ("ac power setting index", "corriente alterna actual")
@@ -41,24 +43,29 @@ def read_snapshot() -> PowerSnapshot:
     text = _run(["/qh", "SCHEME_CURRENT"])
     lid_ac, lid_dc = parse_setting_indexes(text, LID_GUID)
     standby_ac, standby_dc = parse_setting_indexes(text, STANDBY_GUID)
+    proc_max_ac, proc_max_dc = parse_setting_indexes(text, PROC_MAX_GUID)
     return PowerSnapshot(
         lid_ac=lid_ac,
         lid_dc=lid_dc,
         standby_ac=standby_ac,
         standby_dc=standby_dc,
+        proc_max_ac=proc_max_ac,
+        proc_max_dc=proc_max_dc,
     )
 
 
 def apply_snapshot(snapshot: PowerSnapshot) -> None:
     _set_lid(snapshot.lid_ac, snapshot.lid_dc)
     _set_standby(snapshot.standby_ac, snapshot.standby_dc)
+    _set_proc_max(snapshot.proc_max_ac, snapshot.proc_max_dc)
     _activate()
 
 
 def apply_override() -> None:
-    """Tapa cerrada: no suspender. Inactividad: no suspender. La pantalla sigue su curso."""
+    """Tapa cerrada: no suspender; baja picos de calor limitando CPU temporalmente."""
     _set_lid(0, 0)
     _set_standby(0, 0)
+    _set_proc_max(CPU_CAP_PERCENT, CPU_CAP_PERCENT)
     _activate()
 
 
@@ -80,6 +87,11 @@ def _set_lid(ac_value: int, dc_value: int) -> None:
 def _set_standby(ac_seconds: int, dc_seconds: int) -> None:
     _set("setacvalueindex", "SUB_SLEEP", "STANDBYIDLE", ac_seconds)
     _set("setdcvalueindex", "SUB_SLEEP", "STANDBYIDLE", dc_seconds)
+
+
+def _set_proc_max(ac_percent: int, dc_percent: int) -> None:
+    _set("setacvalueindex", "SUB_PROCESSOR", "PROCTHROTTLEMAX", ac_percent)
+    _set("setdcvalueindex", "SUB_PROCESSOR", "PROCTHROTTLEMAX", dc_percent)
 
 
 def _set(command: str, subgroup: str, setting: str, value: int) -> None:

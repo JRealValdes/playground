@@ -19,11 +19,11 @@ from lid_awake.logic import (
     note_lid,
     tick,
 )
-from lid_awake.power import STANDBY_GUID, parse_setting_indexes
+from lid_awake.power import PROC_MAX_GUID, STANDBY_GUID, parse_setting_indexes
 from lid_awake.store import load_state, save_state
 
 NOW = datetime(2026, 11, 28, 13, 0, tzinfo=timezone(timedelta(hours=1)))
-SAVED = PowerSnapshot(lid_ac=1, lid_dc=1, standby_ac=300, standby_dc=180)
+SAVED = PowerSnapshot(lid_ac=1, lid_dc=1, standby_ac=300, standby_dc=180, proc_max_ac=100, proc_max_dc=100)
 
 
 class Recorder:
@@ -121,7 +121,7 @@ def test_failed_arm_rolls_back_and_leaves_sleep_on_lid_close() -> None:
 def test_rearm_keeps_the_original_snapshot() -> None:
     controller, recorder, times = make()
     controller.arm(1)
-    recorder.snapshot = PowerSnapshot(0, 0, 0, 0)
+    recorder.snapshot = PowerSnapshot(0, 0, 0, 0, 80, 80)
     recorder.calls.clear()
     times[0] = NOW + timedelta(minutes=10)
 
@@ -263,9 +263,13 @@ def test_power_parser_stops_at_the_next_setting() -> None:
     Power Setting GUID: 29f6c1db-86da-48c5-9fdb-f2b67b1f44da  (Sleep after)
       Current AC Power Setting Index: 0x0000012c
       Current DC Power Setting Index: 0x000000b4
+    GUID de configuración de energía: bc5038f7-23e0-4960-96da-33abaf5935ec  (Estado máximo del procesador)
+      Índice de configuración de corriente alterna actual: 0x00000064
+      Índice de configuración de corriente continua actual: 0x00000064
     """
     assert parse_setting_indexes(text, "5ca83367-6e45-459f-a27b-476b1d01c936") == (1, 1)
     assert parse_setting_indexes(text, STANDBY_GUID) == (300, 180)
+    assert parse_setting_indexes(text, PROC_MAX_GUID) == (100, 100)
 
 
 def test_closing_then_opening_before_expiry_does_not_suspend_later() -> None:

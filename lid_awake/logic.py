@@ -35,6 +35,8 @@ class PowerSnapshot:
     lid_dc: int
     standby_ac: int
     standby_dc: int
+    proc_max_ac: int
+    proc_max_dc: int
 
 
 @dataclass(frozen=True, slots=True)

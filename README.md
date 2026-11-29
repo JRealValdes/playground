@@ -30,7 +30,7 @@ uv run keep-awake --allow-display-off
 
 ## Tapa en marcha
 
-Icono junto al reloj. Cerrar la tapa sigue suspendiendo el equipo hasta que eliges una duración. Durante ese rato la pantalla se apaga al cerrar la tapa y el equipo sigue en marcha. Al abrir la tapa, al cumplirse el tiempo o al cancelar, vuelve el comportamiento anterior. Si el tiempo se cumple con la tapa todavía cerrada, el equipo se suspende.
+Icono junto al reloj. Cerrar la tapa sigue suspendiendo el equipo hasta que eliges una duración. Durante ese rato la pantalla se apaga al cerrar la tapa y el equipo sigue en marcha. Al abrir la tapa, al cumplirse el tiempo o al cancelar, vuelve el comportamiento anterior. Si el tiempo se cumple con la tapa todavía cerrada, el equipo se suspende. Como mitigación térmica rápida, mientras está activo limita temporalmente el máximo de CPU al 80% y luego restaura el valor original.
 
 Arranca con Windows. También se puede abrir a mano:
 

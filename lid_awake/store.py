@@ -42,6 +42,8 @@ def state_to_dict(state: AppState) -> dict:
                 "lid_dc": current.saved.lid_dc,
                 "standby_ac": current.saved.standby_ac,
                 "standby_dc": current.saved.standby_dc,
+                "proc_max_ac": current.saved.proc_max_ac,
+                "proc_max_dc": current.saved.proc_max_dc,
             },
         }
     return {
@@ -67,6 +69,8 @@ def state_from_dict(data: dict) -> AppState:
                 lid_dc=int(saved["lid_dc"]),
                 standby_ac=int(saved["standby_ac"]),
                 standby_dc=int(saved["standby_dc"]),
+                proc_max_ac=int(saved.get("proc_max_ac", 100)),
+                proc_max_dc=int(saved.get("proc_max_dc", 100)),
             ),
         )
     return AppState(
