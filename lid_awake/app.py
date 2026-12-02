@@ -15,9 +15,10 @@ import pystray
 
 from lid_awake.controller import Controller
 from lid_awake.dialog import ask_duration
+from lid_awake.execution_state import allow_sleep, prevent_sleep
 from lid_awake.icons import image, save_ico
 from lid_awake.lid_listen import LidListener
-from lid_awake.logic import AppState, Notice, format_deadline
+from lid_awake.logic import AppState, Notice, SessionKind, format_deadline
 from lid_awake.power import apply_override, apply_snapshot, read_snapshot, suspend_system
 from lid_awake.store import load_state, save_state
 
@@ -48,6 +49,8 @@ def main() -> int:
         apply_snapshot=apply_snapshot,
         suspend=suspend_system,
         save=lambda current: save_state(state_path, current),
+        hold_awake=lambda: prevent_sleep(keep_display=True),
+        release_awake=allow_sleep,
     )
 
     try:
@@ -103,11 +106,26 @@ class TrayApp:
             menu=pystray.Menu(
                 pystray.MenuItem(self._status_text, None, enabled=False),
                 pystray.Menu.SEPARATOR,
-                pystray.MenuItem("1 hora", self._preset(1)),
-                pystray.MenuItem("2 horas", self._preset(2)),
-                pystray.MenuItem("4 horas", self._preset(4)),
-                pystray.MenuItem("8 horas", self._preset(8)),
-                pystray.MenuItem("Otra duración…", self._custom),
+                pystray.MenuItem(
+                    "Con tapa cerrada",
+                    pystray.Menu(
+                        pystray.MenuItem("1 hora", self._preset_lid(1)),
+                        pystray.MenuItem("2 horas", self._preset_lid(2)),
+                        pystray.MenuItem("4 horas", self._preset_lid(4)),
+                        pystray.MenuItem("8 horas", self._preset_lid(8)),
+                        pystray.MenuItem("Otra duración…", self._custom_lid),
+                    ),
+                ),
+                pystray.MenuItem(
+                    "Mantener despierto",
+                    pystray.Menu(
+                        pystray.MenuItem("1 hora", self._preset_awake(1)),
+                        pystray.MenuItem("2 horas", self._preset_awake(2)),
+                        pystray.MenuItem("4 horas", self._preset_awake(4)),
+                        pystray.MenuItem("8 horas", self._preset_awake(8)),
+                        pystray.MenuItem("Otra duración…", self._custom_awake),
+                    ),
+                ),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem("Cancelar y restaurar", self._cancel, enabled=self._armed),
                 pystray.MenuItem("Salir", self._exit),
@@ -161,24 +179,53 @@ class TrayApp:
             )
         _promote_tray_icon(self.log)
 
-    def _preset(self, hours: int):
+    def _preset_lid(self, hours: int):
         def handler(icon, item) -> None:
-            self._arm(float(hours))
+            self._arm_lid(float(hours))
 
         return handler
 
-    def _custom(self, icon, item) -> None:
+    def _preset_awake(self, hours: int):
+        def handler(icon, item) -> None:
+            self._arm_awake(float(hours))
+
+        return handler
+
+    def _custom_lid(self, icon, item) -> None:
         state = self.controller.snapshot()
-        chosen = ask_duration(state.last_hours)
+        chosen = ask_duration(
+            state.last_hours,
+            title="Tapa en marcha",
+            prompt="Tiempo máximo con la tapa cerrada",
+        )
         if chosen is None:
             return
-        self._arm(chosen)
+        self._arm_lid(chosen)
 
-    def _arm(self, hours: float) -> None:
+    def _custom_awake(self, icon, item) -> None:
+        state = self.controller.snapshot()
+        chosen = ask_duration(
+            state.last_hours,
+            title="Mantener despierto",
+            prompt="Tiempo sin suspender (tapa abierta)",
+        )
+        if chosen is None:
+            return
+        self._arm_awake(chosen)
+
+    def _arm_lid(self, hours: float) -> None:
         notice = self.controller.arm(hours)
         if self.controller.last_error:
             self.log(self.controller.last_error)
-        self.log(f"arm {hours:g}h -> {notice.value}")
+        self.log(f"arm lid {hours:g}h -> {notice.value}")
+        self._refresh()
+        self._announce(notice)
+
+    def _arm_awake(self, hours: float) -> None:
+        notice = self.controller.arm_awake(hours)
+        if self.controller.last_error:
+            self.log(self.controller.last_error)
+        self.log(f"arm awake {hours:g}h -> {notice.value}")
         self._refresh()
         self._announce(notice)
 
@@ -203,7 +250,9 @@ class TrayApp:
         if state.session is None:
             return "Inactivo. Cerrar la tapa suspende."
         deadline = format_deadline(state.session.expires_at, datetime.now().astimezone())
-        return f"Activo hasta {deadline}"
+        if state.session.kind is SessionKind.AWAKE:
+            return f"Despierto hasta {deadline}"
+        return f"Tapa cerrada hasta {deadline}"
 
     def _armed(self, item) -> bool:
         return self.controller.snapshot().session is not None
@@ -224,6 +273,9 @@ class TrayApp:
             self.icon.title = "Tapa en marcha: inactivo"
             return
         deadline = format_deadline(state.session.expires_at, datetime.now().astimezone())
+        if state.session.kind is SessionKind.AWAKE:
+            self.icon.title = f"Despierto hasta {deadline}"
+            return
         self.icon.title = f"Tapa en marcha hasta {deadline}"
 
     def _announce(self, notice: Notice | None) -> None:
@@ -246,16 +298,21 @@ class TrayApp:
 
 
 def _notice_text(notice: Notice, state) -> tuple[str, str]:
-    title = "Tapa en marcha"
+    awake = state.session is not None and state.session.kind is SessionKind.AWAKE
+    title = "Mantener despierto" if awake else "Tapa en marcha"
     if notice is Notice.ARMED and state.session is not None:
         deadline = format_deadline(state.session.expires_at, datetime.now().astimezone())
         when = f"Hasta {deadline}" if "/" in deadline else f"Hasta las {deadline}"
+        if state.session.kind is SessionKind.AWAKE:
+            return title, f"{when} el equipo no se suspende. Cerrar la tapa sí lo suspende."
         return title, f"{when} puedes cerrar la tapa y el equipo sigue. La pantalla se apaga."
     if notice is Notice.SUSPENDING:
-        return title, "Tiempo cumplido. El equipo se suspende y, al despertar, cerrar la tapa vuelve a suspender."
+        return "Tapa en marcha", (
+            "Tiempo cumplido. El equipo se suspende y, al despertar, cerrar la tapa vuelve a suspender."
+        )
     if notice is Notice.RESTORED:
-        return title, "Otra vez, al cerrar la tapa se suspende."
-    return title, "No se pudo cambiar el plan de energía."
+        return "Tapa en marcha", "Modo desactivado. Al cerrar la tapa se suspende."
+    return title, "No se pudo activar el modo."
 
 
 def _data_dir() -> Path:

@@ -8,22 +8,25 @@ from tkinter import ttk
 from lid_awake.logic import duration_hours
 
 
-def ask_duration(initial_hours: float) -> float | None:
+def ask_duration(
+    initial_hours: float,
+    *,
+    title: str = "Tapa en marcha",
+    prompt: str = "Tiempo máximo con la tapa cerrada",
+) -> float | None:
     """Devuelve las horas elegidas, o None si se cancela."""
     hours, minutes = _split(initial_hours)
     chosen: dict[str, float | None] = {"value": None}
 
     root = tk.Tk()
-    root.title("Tapa en marcha")
+    root.title(title)
     root.resizable(False, False)
     root.attributes("-topmost", True)
 
     frame = ttk.Frame(root, padding=16)
     frame.grid(row=0, column=0)
 
-    ttk.Label(frame, text="Tiempo máximo con la tapa cerrada").grid(
-        row=0, column=0, columnspan=4, sticky="w", pady=(0, 10)
-    )
+    ttk.Label(frame, text=prompt).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 10))
     ttk.Label(frame, text="Horas").grid(row=1, column=0, sticky="w")
     hour_var = tk.IntVar(value=hours)
     ttk.Spinbox(frame, from_=0, to=24, width=5, textvariable=hour_var).grid(

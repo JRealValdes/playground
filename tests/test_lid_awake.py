@@ -10,10 +10,13 @@ from lid_awake.controller import Controller
 from lid_awake.lid_listen import lid_closed_from_bytes
 from lid_awake.logic import (
     AppState,
+    Effect,
     Notice,
     PowerSnapshot,
     Session,
+    SessionKind,
     arm,
+    arm_awake,
     duration_hours,
     format_deadline,
     note_lid,
@@ -32,6 +35,7 @@ class Recorder:
         self.saved: list[AppState] = []
         self.snapshot = SAVED
         self.fail_override = False
+        self.fail_hold = False
 
     def read_snapshot(self) -> PowerSnapshot:
         self.calls.append("read")
@@ -47,6 +51,14 @@ class Recorder:
 
     def suspend(self) -> None:
         self.calls.append("suspend")
+
+    def hold_awake(self) -> None:
+        self.calls.append("hold")
+        if self.fail_hold:
+            raise OSError("hold boom")
+
+    def release_awake(self) -> None:
+        self.calls.append("release")
 
     def save(self, state: AppState) -> None:
         self.saved.append(state)
@@ -65,6 +77,8 @@ def make(state: AppState | None = None) -> tuple[Controller, Recorder, list[date
         apply_snapshot=recorder.apply_snapshot,
         suspend=recorder.suspend,
         save=recorder.save,
+        hold_awake=recorder.hold_awake,
+        release_awake=recorder.release_awake,
     )
     return controller, recorder, times
 
@@ -279,3 +293,98 @@ def test_closing_then_opening_before_expiry_does_not_suspend_later() -> None:
     assert decision.restore == SAVED
     later = tick(decision.state, NOW + timedelta(hours=2))
     assert later.effects == ()
+
+
+def test_arm_awake_holds_without_touching_power() -> None:
+    controller, recorder, _times = make()
+
+    assert controller.arm_awake(2) is Notice.ARMED
+
+    assert controller.state.session is not None
+    assert controller.state.session.kind is SessionKind.AWAKE
+    assert controller.state.session.saved is None
+    assert "override" not in recorder.calls
+    assert "hold" in recorder.calls
+
+
+def test_awake_tick_before_expiry_refreshes_hold() -> None:
+    controller, recorder, times = make()
+    controller.arm_awake(1)
+    recorder.calls.clear()
+    times[0] = NOW + timedelta(minutes=30)
+
+    assert controller.tick() is None
+    assert controller.state.session is not None
+    assert recorder.calls == ["hold"]
+
+
+def test_awake_expiry_releases_without_suspend() -> None:
+    controller, recorder, times = make()
+    controller.arm_awake(1)
+    times[0] = NOW + timedelta(hours=1)
+    recorder.calls.clear()
+
+    assert controller.tick() is Notice.RESTORED
+    assert controller.state.session is None
+    assert recorder.calls == ["release", "save"]
+    assert "suspend" not in recorder.calls
+
+
+def test_lid_events_are_ignored_during_awake_mode() -> None:
+    controller, recorder, _times = make()
+    controller.arm_awake(2)
+    recorder.calls.clear()
+
+    assert controller.on_lid(closed=True) is None
+    assert controller.on_lid(closed=False) is None
+    assert controller.state.session is not None
+    assert controller.state.session.kind is SessionKind.AWAKE
+    assert recorder.calls == []
+
+
+def test_switching_from_lid_to_awake_restores_power_first() -> None:
+    controller, recorder, _times = make()
+    controller.arm(1)
+    recorder.calls.clear()
+
+    assert controller.arm_awake(2) is Notice.ARMED
+    assert recorder.calls[0] == ("restore", SAVED)
+    assert "hold" in recorder.calls
+    assert controller.state.session is not None
+    assert controller.state.session.kind is SessionKind.AWAKE
+
+
+def test_switching_from_awake_to_lid_releases_then_overrides() -> None:
+    controller, recorder, _times = make()
+    controller.arm_awake(1)
+    recorder.calls.clear()
+
+    assert controller.arm(2) is Notice.ARMED
+    assert recorder.calls[0] == "release"
+    assert "override" in recorder.calls
+    assert controller.state.session is not None
+    assert controller.state.session.kind is SessionKind.LID
+
+
+def test_startup_clears_leftover_awake_without_power_restore() -> None:
+    leftover = AppState(
+        session=Session(
+            expires_at=NOW + timedelta(minutes=30),
+            lid_closed=False,
+            saw_closed=False,
+            saved=None,
+            kind=SessionKind.AWAKE,
+        )
+    )
+    controller, recorder, _times = make(leftover)
+
+    assert controller.recover_startup() is Notice.RESTORED
+    assert controller.state.session is None
+    assert recorder.calls == ["release", "save"]
+
+
+def test_arm_awake_decision_effect() -> None:
+    decision = arm_awake(AppState(), NOW, 3)
+    assert decision.effects == (Effect.HOLD_AWAKE,)
+    assert decision.state.session is not None
+    assert decision.state.session.kind is SessionKind.AWAKE

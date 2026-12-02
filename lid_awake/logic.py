@@ -1,4 +1,4 @@
-"""Reglas del modo temporal al cerrar la tapa, sin tocar Windows."""
+"""Reglas de los modos temporales (tapa cerrada o mantener despierto), sin tocar Windows."""
 
 from __future__ import annotations
 
@@ -10,12 +10,21 @@ MIN_MINUTES = 1
 MAX_MINUTES = 24 * 60
 
 
+class SessionKind(Enum):
+    """Qué está activo en la bandeja."""
+
+    LID = "lid"
+    AWAKE = "awake"
+
+
 class Effect(Enum):
     """Qué debe hacer el sistema después de una decisión."""
 
     OVERRIDE = "override"
     RESTORE = "restore"
     SUSPEND = "suspend"
+    HOLD_AWAKE = "hold_awake"
+    RELEASE_AWAKE = "release_awake"
 
 
 class Notice(Enum):
@@ -29,7 +38,7 @@ class Notice(Enum):
 
 @dataclass(frozen=True, slots=True)
 class PowerSnapshot:
-    """Valores del plan de energía antes de activar el modo."""
+    """Valores del plan de energía antes de activar el modo tapa."""
 
     lid_ac: int
     lid_dc: int
@@ -46,7 +55,8 @@ class Session:
     expires_at: datetime
     lid_closed: bool
     saw_closed: bool
-    saved: PowerSnapshot
+    saved: PowerSnapshot | None
+    kind: SessionKind = SessionKind.LID
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,14 +93,15 @@ def format_deadline(expires_at: datetime, now: datetime) -> str:
 
 
 def arm(state: AppState, now: datetime, hours: float, snapshot: PowerSnapshot) -> Decision:
-    """Empieza o alarga el modo. Una segunda vez conserva la foto original."""
+    """Empieza o alarga el modo tapa. Una segunda vez conserva la foto original."""
     _check_hours(hours)
-    if state.session is None:
+    if state.session is None or state.session.kind is not SessionKind.LID:
         saved = snapshot
         lid_closed = False
         saw_closed = False
     else:
         saved = state.session.saved
+        assert saved is not None
         lid_closed = state.session.lid_closed
         saw_closed = state.session.saw_closed
     session = Session(
@@ -98,6 +109,7 @@ def arm(state: AppState, now: datetime, hours: float, snapshot: PowerSnapshot) -
         lid_closed=lid_closed,
         saw_closed=saw_closed,
         saved=saved,
+        kind=SessionKind.LID,
     )
     return Decision(
         state=replace(state, session=session, last_hours=hours),
@@ -105,21 +117,43 @@ def arm(state: AppState, now: datetime, hours: float, snapshot: PowerSnapshot) -
     )
 
 
+def arm_awake(state: AppState, now: datetime, hours: float) -> Decision:
+    """Empieza o alarga el modo mantener despierto (tapa abierta)."""
+    _check_hours(hours)
+    session = Session(
+        expires_at=now + timedelta(hours=hours),
+        lid_closed=False,
+        saw_closed=False,
+        saved=None,
+        kind=SessionKind.AWAKE,
+    )
+    return Decision(
+        state=replace(state, session=session, last_hours=hours),
+        effects=(Effect.HOLD_AWAKE,),
+    )
+
+
 def cancel(state: AppState) -> Decision:
     """El usuario desactiva el modo. No suspende: está delante del equipo."""
-    if state.session is None:
+    session = state.session
+    if session is None:
         return Decision(state)
+    if session.kind is SessionKind.AWAKE:
+        return Decision(
+            state=replace(state, session=None),
+            effects=(Effect.RELEASE_AWAKE,),
+        )
     return Decision(
         state=replace(state, session=None),
         effects=(Effect.RESTORE,),
-        restore=state.session.saved,
+        restore=session.saved,
     )
 
 
 def note_lid(state: AppState, *, closed: bool) -> Decision:
-    """Registra la tapa. Al abrirla, después de haberla cerrado, termina el modo."""
+    """Registra la tapa. Al abrirla, después de haberla cerrado, termina el modo tapa."""
     session = state.session
-    if session is None:
+    if session is None or session.kind is not SessionKind.LID:
         return Decision(state)
     if closed:
         return Decision(state=replace(state, session=replace(session, lid_closed=True, saw_closed=True)))
@@ -133,10 +167,15 @@ def note_lid(state: AppState, *, closed: bool) -> Decision:
 
 
 def tick(state: AppState, now: datetime) -> Decision:
-    """Al cumplirse el plazo, restaura. Suspende solo si la tapa sigue cerrada."""
+    """Al cumplirse el plazo, restaura. Suspende solo en modo tapa con tapa cerrada."""
     session = state.session
     if session is None or now < session.expires_at:
         return Decision(state)
+    if session.kind is SessionKind.AWAKE:
+        return Decision(
+            state=replace(state, session=None),
+            effects=(Effect.RELEASE_AWAKE,),
+        )
     effects: tuple[Effect, ...]
     if session.lid_closed:
         effects = (Effect.RESTORE, Effect.SUSPEND)
@@ -151,12 +190,18 @@ def tick(state: AppState, now: datetime) -> Decision:
 
 def reconcile_startup(state: AppState) -> Decision:
     """Un proceso nuevo no hereda el modo. Restaura y no suspende."""
-    if state.session is None:
+    session = state.session
+    if session is None:
         return Decision(state)
+    if session.kind is SessionKind.AWAKE:
+        return Decision(
+            state=replace(state, session=None),
+            effects=(Effect.RELEASE_AWAKE,),
+        )
     return Decision(
         state=replace(state, session=None),
         effects=(Effect.RESTORE,),
-        restore=state.session.saved,
+        restore=session.saved,
     )
 
 
