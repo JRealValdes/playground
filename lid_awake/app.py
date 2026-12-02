@@ -6,6 +6,8 @@ import ctypes
 import os
 import subprocess
 import sys
+import threading
+import time
 import winreg
 from ctypes import wintypes
 from datetime import datetime
@@ -192,26 +194,36 @@ class TrayApp:
         return handler
 
     def _custom_lid(self, icon, item) -> None:
-        state = self.controller.snapshot()
-        chosen = ask_duration(
-            state.last_hours,
+        self._ask_custom_duration(
             title="Tapa en marcha",
             prompt="Tiempo máximo con la tapa cerrada",
+            arm=self._arm_lid,
         )
-        if chosen is None:
-            return
-        self._arm_lid(chosen)
 
     def _custom_awake(self, icon, item) -> None:
-        state = self.controller.snapshot()
-        chosen = ask_duration(
-            state.last_hours,
+        self._ask_custom_duration(
             title="Mantener despierto",
             prompt="Tiempo sin suspender (tapa abierta)",
+            arm=self._arm_awake,
         )
-        if chosen is None:
-            return
-        self._arm_awake(chosen)
+
+    def _ask_custom_duration(self, *, title: str, prompt: str, arm) -> None:
+        """Abre Tk cuando el menú de la bandeja ya ha soltado el ratón."""
+
+        def worker() -> None:
+            # Dar tiempo a que Windows cierre el menú contextual de pystray.
+            time.sleep(0.2)
+            state = self.controller.snapshot()
+            try:
+                chosen = ask_duration(state.last_hours, title=title, prompt=prompt)
+            except Exception as exc:
+                self.log(f"duration dialog failed: {exc}")
+                return
+            if chosen is None:
+                return
+            arm(chosen)
+
+        threading.Thread(target=worker, name="lid-awake-duration", daemon=True).start()
 
     def _arm_lid(self, hours: float) -> None:
         notice = self.controller.arm(hours)

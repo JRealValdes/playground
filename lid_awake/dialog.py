@@ -1,4 +1,8 @@
-"""Ventana para elegir una duración que no está en el menú."""
+"""Ventana para elegir una duración que no está en el menú.
+
+Hay que abrirla fuera del callback del menú de la bandeja: en Windows el menú
+de pystray se queda con el ratón y Tk no recibe clics ni el botón de cerrar.
+"""
 
 from __future__ import annotations
 
@@ -29,12 +33,13 @@ def ask_duration(
     ttk.Label(frame, text=prompt).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 10))
     ttk.Label(frame, text="Horas").grid(row=1, column=0, sticky="w")
     hour_var = tk.IntVar(value=hours)
-    ttk.Spinbox(frame, from_=0, to=24, width=5, textvariable=hour_var).grid(
+    # tk.Spinbox: ttk.Spinbox often ignores clicks when the dialog is shown from a tray app.
+    tk.Spinbox(frame, from_=0, to=24, width=5, textvariable=hour_var).grid(
         row=1, column=1, padx=(6, 14)
     )
     ttk.Label(frame, text="Minutos").grid(row=1, column=2, sticky="w")
     minute_var = tk.IntVar(value=minutes)
-    ttk.Spinbox(frame, from_=0, to=59, width=5, textvariable=minute_var).grid(
+    tk.Spinbox(frame, from_=0, to=59, width=5, textvariable=minute_var).grid(
         row=1, column=3, padx=(6, 0)
     )
 
@@ -66,6 +71,13 @@ def ask_duration(
     x_pos = (root.winfo_screenwidth() - width) // 2
     y_pos = (root.winfo_screenheight() - height) // 2
     root.geometry(f"+{x_pos}+{y_pos}")
+
+    def focus() -> None:
+        root.lift()
+        root.attributes("-topmost", True)
+        root.focus_force()
+
+    root.after(50, focus)
     root.mainloop()
     return chosen["value"]
 
