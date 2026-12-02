@@ -17,7 +17,7 @@ import pystray
 
 from lid_awake.controller import Controller
 from lid_awake.dialog import ask_duration
-from lid_awake.execution_state import allow_sleep, prevent_sleep
+from lid_awake.execution_state import allow_sleep, blank_display, prevent_sleep
 from lid_awake.icons import image, save_ico
 from lid_awake.lid_listen import LidListener
 from lid_awake.logic import AppState, Notice, SessionKind, format_deadline
@@ -51,8 +51,9 @@ def main() -> int:
         apply_snapshot=apply_snapshot,
         suspend=suspend_system,
         save=lambda current: save_state(state_path, current),
-        hold_awake=lambda: prevent_sleep(keep_display=True),
+        hold_awake=lambda keep_display: prevent_sleep(keep_display=keep_display),
         release_awake=allow_sleep,
+        blank_display=blank_display,
     )
 
     try:
@@ -125,7 +126,21 @@ class TrayApp:
                         pystray.MenuItem("2 horas", self._preset_awake(2)),
                         pystray.MenuItem("4 horas", self._preset_awake(4)),
                         pystray.MenuItem("8 horas", self._preset_awake(8)),
-                        pystray.MenuItem("Otra duración…", self._custom_awake),
+                        pystray.MenuItem("Otra duración…", self._custom_awake(False)),
+                        pystray.Menu.SEPARATOR,
+                        pystray.MenuItem(
+                            "Con pantalla apagada",
+                            pystray.Menu(
+                                pystray.MenuItem("1 hora", self._preset_awake(1, blank=True)),
+                                pystray.MenuItem("2 horas", self._preset_awake(2, blank=True)),
+                                pystray.MenuItem("4 horas", self._preset_awake(4, blank=True)),
+                                pystray.MenuItem("8 horas", self._preset_awake(8, blank=True)),
+                                pystray.MenuItem(
+                                    "Otra duración…",
+                                    self._custom_awake(True),
+                                ),
+                            ),
+                        ),
                     ),
                 ),
                 pystray.Menu.SEPARATOR,
@@ -187,9 +202,9 @@ class TrayApp:
 
         return handler
 
-    def _preset_awake(self, hours: int):
+    def _preset_awake(self, hours: int, *, blank: bool = False):
         def handler(icon, item) -> None:
-            self._arm_awake(float(hours))
+            self._arm_awake(float(hours), blank_display=blank)
 
         return handler
 
@@ -200,12 +215,21 @@ class TrayApp:
             arm=self._arm_lid,
         )
 
-    def _custom_awake(self, icon, item) -> None:
-        self._ask_custom_duration(
-            title="Mantener despierto",
-            prompt="Tiempo sin suspender (tapa abierta)",
-            arm=self._arm_awake,
-        )
+    def _custom_awake(self, blank: bool):
+        def handler(icon, item) -> None:
+            title = "Mantener despierto"
+            prompt = (
+                "Tiempo sin suspender; se apaga la pantalla"
+                if blank
+                else "Tiempo sin suspender (tapa abierta)"
+            )
+            self._ask_custom_duration(
+                title=title,
+                prompt=prompt,
+                arm=lambda hours: self._arm_awake(hours, blank_display=blank),
+            )
+
+        return handler
 
     def _ask_custom_duration(self, *, title: str, prompt: str, arm) -> None:
         """Abre Tk cuando el menú de la bandeja ya ha soltado el ratón."""
@@ -233,11 +257,11 @@ class TrayApp:
         self._refresh()
         self._announce(notice)
 
-    def _arm_awake(self, hours: float) -> None:
-        notice = self.controller.arm_awake(hours)
+    def _arm_awake(self, hours: float, *, blank_display: bool = False) -> None:
+        notice = self.controller.arm_awake(hours, blank_display=blank_display)
         if self.controller.last_error:
             self.log(self.controller.last_error)
-        self.log(f"arm awake {hours:g}h -> {notice.value}")
+        self.log(f"arm awake {hours:g}h blank={blank_display} -> {notice.value}")
         self._refresh()
         self._announce(notice)
 
@@ -316,6 +340,11 @@ def _notice_text(notice: Notice, state) -> tuple[str, str]:
         deadline = format_deadline(state.session.expires_at, datetime.now().astimezone())
         when = f"Hasta {deadline}" if "/" in deadline else f"Hasta las {deadline}"
         if state.session.kind is SessionKind.AWAKE:
+            if state.session.blank_display:
+                return title, (
+                    f"{when} el equipo no se suspende y la pantalla se apaga. "
+                    "Ratón o tecla la encienden; cerrar la tapa sí suspende."
+                )
             return title, f"{when} el equipo no se suspende. Cerrar la tapa sí lo suspende."
         return title, f"{when} puedes cerrar la tapa y el equipo sigue. La pantalla se apaga."
     if notice is Notice.SUSPENDING:

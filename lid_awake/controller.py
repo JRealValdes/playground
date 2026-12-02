@@ -27,8 +27,9 @@ ApplyOverride = Callable[[], None]
 ApplySnapshot = Callable[[PowerSnapshot], None]
 Suspend = Callable[[], None]
 SaveState = Callable[[AppState], None]
-HoldAwake = Callable[[], None]
+HoldAwake = Callable[[bool], None]
 ReleaseAwake = Callable[[], None]
+BlankDisplay = Callable[[], None]
 
 
 class Controller:
@@ -46,6 +47,7 @@ class Controller:
         save: SaveState,
         hold_awake: HoldAwake,
         release_awake: ReleaseAwake,
+        blank_display: BlankDisplay,
     ) -> None:
         self.state = state
         self.last_error: str | None = None
@@ -57,6 +59,7 @@ class Controller:
         self._save = save
         self._hold_awake = hold_awake
         self._release_awake = release_awake
+        self._blank_display = blank_display
         self._lock = threading.Lock()
         self._recovered = False
 
@@ -112,14 +115,14 @@ class Controller:
                     elif previous.session.kind is SessionKind.LID:
                         self._apply_override()
                     else:
-                        self._hold_awake()
+                        self._apply_hold(previous.session.blank_display)
                 except Exception as rollback_exc:
                     self.last_error = f"{exc}; rollback: {rollback_exc}"
                 return Notice.FAILED
             self.state = decision.state
             return Notice.ARMED
 
-    def arm_awake(self, hours: float) -> Notice:
+    def arm_awake(self, hours: float, *, blank_display: bool = False) -> Notice:
         with self._lock:
             if not self._recovered:
                 notice = self._recover_unlocked()
@@ -134,13 +137,18 @@ class Controller:
                     self.last_error = str(exc)
                     return Notice.FAILED
             try:
-                decision = arm_awake(previous, self._now(), hours)
+                decision = arm_awake(
+                    previous,
+                    self._now(),
+                    hours,
+                    blank_display=blank_display,
+                )
             except ValueError as exc:
                 self.last_error = str(exc)
                 return Notice.FAILED
             self._save(decision.state)
             try:
-                self._hold_awake()
+                self._apply_hold(blank_display)
             except Exception as exc:
                 self.last_error = str(exc)
                 self._save(previous)
@@ -170,7 +178,7 @@ class Controller:
             session = self.state.session
             if session is not None and session.kind is SessionKind.AWAKE and self._now() < session.expires_at:
                 try:
-                    self._hold_awake()
+                    self._hold_awake(not session.blank_display)
                 except Exception as exc:
                     self.last_error = str(exc)
                     return Notice.FAILED
@@ -184,6 +192,11 @@ class Controller:
         """Suspende después de avisar. El plan de energía ya está restaurado."""
         with self._lock:
             self._suspend()
+
+    def _apply_hold(self, blank_display: bool) -> None:
+        self._hold_awake(not blank_display)
+        if blank_display:
+            self._blank_display()
 
     def _recover_unlocked(self) -> Notice | None:
         decision = reconcile_startup(self.state)
@@ -215,7 +228,9 @@ class Controller:
                 elif effect is Effect.OVERRIDE:
                     self._apply_override()
                 elif effect is Effect.HOLD_AWAKE:
-                    self._hold_awake()
+                    session = decision.state.session
+                    blank = False if session is None else session.blank_display
+                    self._apply_hold(blank)
             self._save(decision.state)
         except Exception as exc:
             self.last_error = str(exc)

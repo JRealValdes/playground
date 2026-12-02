@@ -48,6 +48,7 @@ def state_to_dict(state: AppState) -> dict:
             "expires_at": current.expires_at.isoformat(),
             "lid_closed": current.lid_closed,
             "saw_closed": current.saw_closed,
+            "blank_display": current.blank_display,
             "saved": saved,
         }
     return {
@@ -83,6 +84,7 @@ def state_from_dict(data: dict) -> AppState:
             saw_closed=bool(raw_session["saw_closed"]),
             saved=saved,
             kind=kind,
+            blank_display=bool(raw_session.get("blank_display", False)),
         )
     return AppState(
         session=session,

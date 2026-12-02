@@ -57,6 +57,7 @@ class Session:
     saw_closed: bool
     saved: PowerSnapshot | None
     kind: SessionKind = SessionKind.LID
+    blank_display: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +118,13 @@ def arm(state: AppState, now: datetime, hours: float, snapshot: PowerSnapshot) -
     )
 
 
-def arm_awake(state: AppState, now: datetime, hours: float) -> Decision:
+def arm_awake(
+    state: AppState,
+    now: datetime,
+    hours: float,
+    *,
+    blank_display: bool = False,
+) -> Decision:
     """Empieza o alarga el modo mantener despierto (tapa abierta)."""
     _check_hours(hours)
     session = Session(
@@ -126,6 +133,7 @@ def arm_awake(state: AppState, now: datetime, hours: float) -> Decision:
         saw_closed=False,
         saved=None,
         kind=SessionKind.AWAKE,
+        blank_display=blank_display,
     )
     return Decision(
         state=replace(state, session=session, last_hours=hours),

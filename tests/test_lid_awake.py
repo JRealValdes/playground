@@ -52,13 +52,16 @@ class Recorder:
     def suspend(self) -> None:
         self.calls.append("suspend")
 
-    def hold_awake(self) -> None:
-        self.calls.append("hold")
+    def hold_awake(self, keep_display: bool = True) -> None:
+        self.calls.append(("hold", keep_display))
         if self.fail_hold:
             raise OSError("hold boom")
 
     def release_awake(self) -> None:
         self.calls.append("release")
+
+    def blank_display(self) -> None:
+        self.calls.append("blank")
 
     def save(self, state: AppState) -> None:
         self.saved.append(state)
@@ -79,6 +82,7 @@ def make(state: AppState | None = None) -> tuple[Controller, Recorder, list[date
         save=recorder.save,
         hold_awake=recorder.hold_awake,
         release_awake=recorder.release_awake,
+        blank_display=recorder.blank_display,
     )
     return controller, recorder, times
 
@@ -304,7 +308,8 @@ def test_arm_awake_holds_without_touching_power() -> None:
     assert controller.state.session.kind is SessionKind.AWAKE
     assert controller.state.session.saved is None
     assert "override" not in recorder.calls
-    assert "hold" in recorder.calls
+    assert ("hold", True) in recorder.calls
+    assert "blank" not in recorder.calls
 
 
 def test_awake_tick_before_expiry_refreshes_hold() -> None:
@@ -315,7 +320,7 @@ def test_awake_tick_before_expiry_refreshes_hold() -> None:
 
     assert controller.tick() is None
     assert controller.state.session is not None
-    assert recorder.calls == ["hold"]
+    assert recorder.calls == [("hold", True)]
 
 
 def test_awake_expiry_releases_without_suspend() -> None:
@@ -349,7 +354,7 @@ def test_switching_from_lid_to_awake_restores_power_first() -> None:
 
     assert controller.arm_awake(2) is Notice.ARMED
     assert recorder.calls[0] == ("restore", SAVED)
-    assert "hold" in recorder.calls
+    assert ("hold", True) in recorder.calls
     assert controller.state.session is not None
     assert controller.state.session.kind is SessionKind.AWAKE
 
@@ -388,3 +393,25 @@ def test_arm_awake_decision_effect() -> None:
     assert decision.effects == (Effect.HOLD_AWAKE,)
     assert decision.state.session is not None
     assert decision.state.session.kind is SessionKind.AWAKE
+    assert decision.state.session.blank_display is False
+
+
+def test_arm_awake_with_blank_display() -> None:
+    controller, recorder, _times = make()
+
+    assert controller.arm_awake(2, blank_display=True) is Notice.ARMED
+
+    assert controller.state.session is not None
+    assert controller.state.session.blank_display is True
+    assert ("hold", False) in recorder.calls
+    assert "blank" in recorder.calls
+
+
+def test_awake_blank_tick_refreshes_without_forcing_display() -> None:
+    controller, recorder, times = make()
+    controller.arm_awake(1, blank_display=True)
+    recorder.calls.clear()
+    times[0] = NOW + timedelta(minutes=10)
+
+    assert controller.tick() is None
+    assert recorder.calls == [("hold", False)]
