@@ -7,6 +7,16 @@ import pytest
 
 from lid_awake.app import hidden_launch_script
 from lid_awake.controller import Controller
+from lid_awake.execution_state import (
+    ES_AWAYMODE_REQUIRED,
+    ES_DISPLAY_REQUIRED,
+    PowerRequestAwayModeRequired,
+    PowerRequestDisplayRequired,
+    PowerRequestExecutionRequired,
+    PowerRequestSystemRequired,
+    execution_state_flags,
+    power_request_types,
+)
 from lid_awake.lid_listen import lid_closed_from_bytes
 from lid_awake.logic import (
     AppState,
@@ -415,3 +425,24 @@ def test_awake_blank_tick_refreshes_without_forcing_display() -> None:
 
     assert controller.tick() is None
     assert recorder.calls == [("hold", False)]
+
+
+def test_blank_mode_requests_execution_not_display() -> None:
+    types = power_request_types(keep_display=False)
+    assert PowerRequestExecutionRequired in types
+    assert PowerRequestSystemRequired in types
+    assert PowerRequestAwayModeRequired in types
+    assert PowerRequestDisplayRequired not in types
+    flags = execution_state_flags(keep_display=False)
+    assert flags & ES_AWAYMODE_REQUIRED
+    assert not (flags & ES_DISPLAY_REQUIRED)
+
+
+def test_display_on_mode_requests_display() -> None:
+    types = power_request_types(keep_display=True)
+    assert PowerRequestDisplayRequired in types
+    assert PowerRequestExecutionRequired in types
+    assert PowerRequestAwayModeRequired not in types
+    flags = execution_state_flags(keep_display=True)
+    assert flags & ES_DISPLAY_REQUIRED
+    assert not (flags & ES_AWAYMODE_REQUIRED)

@@ -1,45 +1,18 @@
-"""Mantiene el ordenador despierto vía SetThreadExecutionState (API de Windows)."""
+"""Keep the PC awake via the shared Windows power-request helpers."""
 
 from __future__ import annotations
 
 import argparse
-import ctypes
 import sys
 import time
 from datetime import datetime, timedelta
 
-
-kernel32 = ctypes.windll.kernel32
-
-# https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate
-ES_CONTINUOUS = 0x80000000
-ES_DISPLAY_REQUIRED = 0x00000002
-ES_SYSTEM_REQUIRED = 0x00000001
-
-
-def set_execution_state(flags: int) -> int:
-    """Informa a Windows de que el sistema (y opcionalmente la pantalla) deben seguir activos."""
-    previous = kernel32.SetThreadExecutionState(flags)
-    if previous == 0:
-        raise OSError("SetThreadExecutionState falló")
-    return previous
-
-
-def prevent_sleep(*, keep_display: bool) -> None:
-    flags = ES_CONTINUOUS | ES_SYSTEM_REQUIRED
-    if keep_display:
-        flags |= ES_DISPLAY_REQUIRED
-    set_execution_state(flags)
-
-
-def allow_sleep() -> None:
-    """Restaura el comportamiento normal de suspensión."""
-    set_execution_state(ES_CONTINUOUS)
+from lid_awake.execution_state import allow_sleep, prevent_sleep
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Impide que Windows suspenda el PC usando SetThreadExecutionState.",
+        description="Impide que Windows suspenda el PC usando power requests / SetThreadExecutionState.",
     )
     parser.add_argument(
         "-i",
@@ -108,7 +81,7 @@ def main() -> int:
                 print(f"[{elapsed}] Tiempo total alcanzado. Deteniendo.")
                 break
 
-            # Reafirmar periódicamente (más fiable en algunos equipos / Modern Standby)
+            # Reaffirm periodically (more reliable on some PCs / Modern Standby).
             prevent_sleep(keep_display=keep_display)
             tick_count += 1
             elapsed = format_elapsed((datetime.now() - start).total_seconds())
