@@ -342,8 +342,8 @@ def _notice_text(notice: Notice, state) -> tuple[str, str]:
         if state.session.kind is SessionKind.AWAKE:
             if state.session.blank_display:
                 return title, (
-                    f"{when} el equipo no se suspende y la pantalla se apaga. "
-                    "Ratón o tecla la encienden; cerrar la tapa sí suspende."
+                    f"{when} el equipo no se suspende y la pantalla queda en negro. "
+                    "Ratón o tecla quitan el negro; cerrar la tapa sí suspende."
                 )
             return title, f"{when} el equipo no se suspende. Cerrar la tapa sí lo suspende."
         return title, f"{when} puedes cerrar la tapa y el equipo sigue. La pantalla se apaga."

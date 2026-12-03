@@ -413,18 +413,19 @@ def test_arm_awake_with_blank_display() -> None:
 
     assert controller.state.session is not None
     assert controller.state.session.blank_display is True
-    assert ("hold", False) in recorder.calls
+    # Display stays required; blanking is an overlay (SC_MONITORPOWER = Modern Standby).
+    assert ("hold", True) in recorder.calls
     assert "blank" in recorder.calls
 
 
-def test_awake_blank_tick_refreshes_without_forcing_display() -> None:
+def test_awake_blank_tick_keeps_display_required() -> None:
     controller, recorder, times = make()
     controller.arm_awake(1, blank_display=True)
     recorder.calls.clear()
     times[0] = NOW + timedelta(minutes=10)
 
     assert controller.tick() is None
-    assert recorder.calls == [("hold", False)]
+    assert recorder.calls == [("hold", True)]
 
 
 def test_blank_mode_requests_execution_not_display() -> None:

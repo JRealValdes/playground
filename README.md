@@ -33,7 +33,7 @@ uv run keep-awake --allow-display-off
 Icono junto al reloj. Dos modos en el menú:
 
 - **Con tapa cerrada:** elegir una duración permite cerrar la tapa sin suspender; la pantalla se apaga al cerrarla y el equipo sigue. Al abrir la tapa, al cumplirse el tiempo o al cancelar, vuelve el comportamiento anterior. Si el tiempo se cumple con la tapa todavía cerrada, el equipo se suspende. Mientras está activo limita temporalmente el máximo de CPU al 80% y luego restaura el valor original.
-- **Mantener despierto:** el equipo no se suspende con la tapa abierta (`PowerRequestExecutionRequired` + `SetThreadExecutionState`, igual que `keep-awake`). Opcionalmente puede apagar la pantalla al activarse sin entrar en Modern Standby; ratón o tecla la encienden. Cerrar la tapa sigue suspendiendo con normalidad.
+- **Mantener despierto:** el equipo no se suspende con la tapa abierta (`PowerRequestExecutionRequired` + `SetThreadExecutionState`, igual que `keep-awake`). Opcionalmente cubre la pantalla con un overlay negro (no usa `SC_MONITORPOWER`: en PCs con Modern Standby / S0 eso provoca espera moderna y congela procesos). Ratón o tecla quitan el negro. Cerrar la tapa sigue suspendiendo con normalidad.
 
 Arranca con Windows. También se puede abrir a mano:
 

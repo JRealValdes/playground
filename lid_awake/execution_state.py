@@ -1,13 +1,20 @@
-"""Keep the machine awake, including with the display off (Modern Standby).
+"""Keep the machine awake, including with a blanked screen (Modern Standby).
 
 Uses PowerCreateRequest(ExecutionRequired) plus SetThreadExecutionState.
-ExecutionRequired is what stops connected standby when the screen is blank.
+
+Important on S0 / Modern Standby PCs (e.g. this Samsung): SC_MONITORPOWER does
+not merely turn the panel off — Kernel-Power event 506 records it as entering
+modern standby (`motivo: SC_MONITORPOWER`), which freezes work. Blanking is
+done with a black overlay instead, while keeping DisplayRequired so Windows
+does not treat the session as idle-for-standby.
 """
 
 from __future__ import annotations
 
 import ctypes
 import threading
+import time
+import tkinter as tk
 from ctypes import wintypes
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -28,13 +35,13 @@ PowerRequestExecutionRequired = 3
 POWER_REQUEST_CONTEXT_VERSION = 0
 POWER_REQUEST_CONTEXT_SIMPLE_STRING = 0x1
 
-HWND_BROADCAST = wintypes.HWND(0xFFFF)
-WM_SYSCOMMAND = 0x0112
-SC_MONITORPOWER = 0xF170
-MONITOR_OFF = 2
+SM_XVIRTUALSCREEN = 76
+SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
 
-user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-user32.SendMessageW.restype = wintypes.LPARAM
+user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+user32.GetSystemMetrics.restype = ctypes.c_int
 
 
 class REASON_CONTEXT(ctypes.Structure):
@@ -61,7 +68,6 @@ def execution_state_flags(*, keep_display: bool) -> int:
     if keep_display:
         flags |= ES_DISPLAY_REQUIRED
     else:
-        # Helps media-style “screen off, still working” on some firmwares.
         flags |= ES_AWAYMODE_REQUIRED
     return flags
 
@@ -83,7 +89,6 @@ class _PowerKeeper:
         self._lock = threading.Lock()
         self._handle: int | None = None
         self._active: set[int] = set()
-        # Must stay alive for the lifetime of the request handle.
         self._reason_text = ctypes.create_unicode_buffer("LidAwake keep-awake")
 
     def hold(self, *, keep_display: bool) -> None:
@@ -137,7 +142,73 @@ class _PowerKeeper:
         self._active.discard(request_type)
 
 
+class _BlankOverlay:
+    """Full-virtual-desktop black window; mouse/key dismisses it."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._root: tk.Tk | None = None
+        self._thread: threading.Thread | None = None
+
+    def show(self) -> None:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._thread = threading.Thread(
+                target=self._run,
+                name="lid-awake-blank-overlay",
+                daemon=True,
+            )
+            self._thread.start()
+
+    def dismiss(self) -> None:
+        with self._lock:
+            root = self._root
+        if root is None:
+            return
+        try:
+            root.after(0, root.destroy)
+        except tk.TclError:
+            pass
+
+    def _run(self) -> None:
+        root = tk.Tk()
+        with self._lock:
+            self._root = root
+        try:
+            root.overrideredirect(True)
+            root.attributes("-topmost", True)
+            root.configure(bg="black", cursor="none")
+            x = user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
+            y = user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
+            width = user32.GetSystemMetrics(SM_CXVIRTUALSCREEN) or root.winfo_screenwidth()
+            height = user32.GetSystemMetrics(SM_CYVIRTUALSCREEN) or root.winfo_screenheight()
+            root.geometry(f"{width}x{height}+{x}+{y}")
+            # Ignore the first moments of motion so opening the overlay does not
+            # immediately dismiss itself from the residual mouse move.
+            armed_at = time.monotonic() + 0.6
+
+            def wake(event: tk.Event | None = None) -> None:
+                if event is not None and time.monotonic() < armed_at:
+                    kind = str(event.type)
+                    if kind in {"6", "Motion"}:
+                        return
+                root.destroy()
+
+            root.bind("<Any-KeyPress>", wake)
+            root.bind("<Button>", wake)
+            root.bind("<Motion>", wake)
+            root.focus_force()
+            root.mainloop()
+        finally:
+            with self._lock:
+                if self._root is root:
+                    self._root = None
+                self._thread = None
+
+
 _keeper = _PowerKeeper()
+_overlay = _BlankOverlay()
 
 
 def prevent_sleep(*, keep_display: bool = True) -> None:
@@ -145,9 +216,10 @@ def prevent_sleep(*, keep_display: bool = True) -> None:
 
 
 def allow_sleep() -> None:
+    _overlay.dismiss()
     _keeper.release()
 
 
 def blank_display() -> None:
-    """Turn monitors off; mouse/keyboard turn them on. System can keep running."""
-    user32.SendMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, MONITOR_OFF)
+    """Cover the desktop in black. Do not use SC_MONITORPOWER on Modern Standby."""
+    _overlay.show()

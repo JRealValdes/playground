@@ -178,7 +178,9 @@ class Controller:
             session = self.state.session
             if session is not None and session.kind is SessionKind.AWAKE and self._now() < session.expires_at:
                 try:
-                    self._hold_awake(not session.blank_display)
+                    # Always keep DisplayRequired. Blanking is a visual overlay;
+                    # SC_MONITORPOWER would enter Modern Standby on S0 PCs.
+                    self._hold_awake(True)
                 except Exception as exc:
                     self.last_error = str(exc)
                     return Notice.FAILED
@@ -194,7 +196,7 @@ class Controller:
             self._suspend()
 
     def _apply_hold(self, blank_display: bool) -> None:
-        self._hold_awake(not blank_display)
+        self._hold_awake(True)
         if blank_display:
             self._blank_display()
 
